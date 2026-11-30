@@ -33,6 +33,9 @@ RUN pnpm --filter @uoa/admin build
 
 FROM node:22-slim@sha256:689c11043dad91472750cd824c97dd5e2318e9dd6f954e492fe7af0135d33ceb AS runtime
 
+ARG UOA_RELEASE_SHA=unknown
+LABEL org.opencontainers.image.revision=$UOA_RELEASE_SHA
+
 RUN apt-get update && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -71,6 +74,7 @@ COPY --chown=node:node docker/start-production.sh docker/start-production.sh
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3000
+ENV UOA_RELEASE_SHA=$UOA_RELEASE_SHA
 
 EXPOSE 3000
 

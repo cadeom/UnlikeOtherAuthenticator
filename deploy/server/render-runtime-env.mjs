@@ -20,8 +20,7 @@ const required = [
   'POSTGRES_ROOT_PASSWORD',
   'UOA_APP_DB_PASSWORD',
   'UOA_ADMIN_DB_PASSWORD',
-  'GOOGLE_CLIENT_ID',
-  'GOOGLE_CLIENT_SECRET',
+  'ADMIN_REGISTRATION_ENABLED',
 ];
 
 for (const name of required) {
@@ -32,7 +31,13 @@ for (const name of required) {
 }
 
 const privateJwk = JSON.parse(process.env.CONFIG_SIGNING_PRIVATE_JWK);
-if (privateJwk.kty !== 'RSA' || !privateJwk.d || !privateJwk.n || !privateJwk.e || !privateJwk.kid) {
+if (
+  privateJwk.kty !== 'RSA' ||
+  !privateJwk.d ||
+  !privateJwk.n ||
+  !privateJwk.e ||
+  !privateJwk.kid
+) {
   throw new Error('CONFIG_SIGNING_PRIVATE_JWK must be a private RSA JWK with kid');
 }
 
@@ -45,6 +50,33 @@ const publicJwk = {
   use: 'sig',
 };
 
+if (!['true', 'false'].includes(process.env.ADMIN_REGISTRATION_ENABLED)) {
+  throw new Error('ADMIN_REGISTRATION_ENABLED must be true or false');
+}
+const registrationEnabled = process.env.ADMIN_REGISTRATION_ENABLED === 'true';
+const emailProvider = process.env.EMAIL_PROVIDER || 'disabled';
+if (registrationEnabled && emailProvider === 'disabled') {
+  throw new Error('Password registration requires an enabled email provider');
+}
+if (!['disabled', 'smtp', 'sendgrid'].includes(emailProvider)) {
+  throw new Error('EMAIL_PROVIDER must be disabled, smtp or sendgrid');
+}
+if (emailProvider === 'smtp') {
+  for (const name of [
+    'EMAIL_FROM',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_SECURE',
+    'SMTP_USER',
+    'SMTP_PASSWORD',
+  ]) {
+    if (!process.env[name]) throw new Error(`${name} is required for SMTP`);
+  }
+}
+if (emailProvider === 'sendgrid' && (!process.env.EMAIL_FROM || !process.env.SENDGRID_API_KEY)) {
+  throw new Error('EMAIL_FROM and SENDGRID_API_KEY are required for SendGrid');
+}
+
 const base64url = (value) => Buffer.from(value).toString('base64url');
 const header = { alg: 'RS256', kid: privateJwk.kid, typ: 'JWT' };
 const payload = {
@@ -52,7 +84,7 @@ const payload = {
   jwks_url: `${origin.origin}/.well-known/jwks.json`,
   contact_email: 'jeromej@cadeom.com',
   redirect_urls: [`${origin.origin}/admin/auth/callback`],
-  enabled_auth_methods: ['google'],
+  enabled_auth_methods: ['email_password'],
   ui_theme: {
     colors: {
       bg: '#14161A',
@@ -73,7 +105,8 @@ const payload = {
     logo: { url: '', alt: 'cadeom' },
   },
   language_config: 'en',
-  allow_registration: false,
+  allow_registration: registrationEnabled,
+  ...(registrationEnabled ? { allowed_registration_domains: ['cadeom.com'] } : {}),
   '2fa_enabled': true,
   user_scope: 'global',
 };
@@ -82,7 +115,9 @@ const signingInput = `${base64url(JSON.stringify(header))}.${base64url(JSON.stri
 const signer = createSign('RSA-SHA256');
 signer.update(signingInput);
 signer.end();
-const signature = signer.sign(createPrivateKey({ key: privateJwk, format: 'jwk' })).toString('base64url');
+const signature = signer
+  .sign(createPrivateKey({ key: privateJwk, format: 'jwk' }))
+  .toString('base64url');
 const adminConfigJwt = `${signingInput}.${signature}`;
 const configJwksJson = JSON.stringify({ keys: [publicJwk] });
 
@@ -90,7 +125,9 @@ const env = new Map([
   ['PUBLIC_BASE_URL', origin.origin],
   ['AUTH_SERVICE_IDENTIFIER', origin.hostname],
   ['ADMIN_AUTH_DOMAIN', origin.hostname],
+  ['ADMIN_AUTH_METHOD', 'email_password'],
   ['ADMIN_BOOTSTRAP_EMAILS', 'jeromej@cadeom.com'],
+  ['ADMIN_REGISTRATION_ENABLED', String(registrationEnabled)],
   ['CONFIG_JWKS_URL', `${origin.origin}/.well-known/jwks.json`],
   ['SHARED_SECRET', process.env.SHARED_SECRET],
   ['ADMIN_ACCESS_TOKEN_SECRET', process.env.ADMIN_ACCESS_TOKEN_SECRET],
@@ -99,9 +136,15 @@ const env = new Map([
   ['POSTGRES_ROOT_PASSWORD', process.env.POSTGRES_ROOT_PASSWORD],
   ['UOA_APP_DB_PASSWORD', process.env.UOA_APP_DB_PASSWORD],
   ['UOA_ADMIN_DB_PASSWORD', process.env.UOA_ADMIN_DB_PASSWORD],
-  ['GOOGLE_CLIENT_ID', process.env.GOOGLE_CLIENT_ID],
-  ['GOOGLE_CLIENT_SECRET', process.env.GOOGLE_CLIENT_SECRET],
-  ['EMAIL_PROVIDER', 'disabled'],
+  ['EMAIL_PROVIDER', emailProvider],
+  ['EMAIL_FROM', process.env.EMAIL_FROM || ''],
+  ['EMAIL_REPLY_TO', process.env.EMAIL_REPLY_TO || ''],
+  ['SMTP_HOST', process.env.SMTP_HOST || ''],
+  ['SMTP_PORT', process.env.SMTP_PORT || ''],
+  ['SMTP_SECURE', process.env.SMTP_SECURE || ''],
+  ['SMTP_USER', process.env.SMTP_USER || ''],
+  ['SMTP_PASSWORD', process.env.SMTP_PASSWORD || ''],
+  ['SENDGRID_API_KEY', process.env.SENDGRID_API_KEY || ''],
 ]);
 
 const unsafe = /[\r\n]/;

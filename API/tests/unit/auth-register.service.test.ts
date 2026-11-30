@@ -322,11 +322,23 @@ describe('requestRegistrationInstructions', () => {
         },
       );
 
-    await expect(run({ existing: null, delivered: true })).resolves.toEqual({ status: 'sent', delivery: 'verification_sent' });
-    await expect(run({ existing: null, delivered: false })).resolves.toEqual({ status: 'sent', delivery: 'verification_failed' });
-    await expect(run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: true })).resolves.toEqual({ status: 'sent', delivery: 'login_link_sent' });
-    await expect(run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: false })).resolves.toEqual({ status: 'sent', delivery: 'login_link_failed' });
-    await expect(run({ existing: null, delivered: true, config: { allow_registration: false } })).resolves.toEqual({ status: 'sent', delivery: 'blocked' });
+    await expect(run({ existing: null, delivered: true })).resolves.toEqual({
+      status: 'sent',
+      delivery: 'verification_sent',
+    });
+    await expect(run({ existing: null, delivered: false })).resolves.toEqual({
+      status: 'sent',
+      delivery: 'verification_failed',
+    });
+    await expect(
+      run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: true }),
+    ).resolves.toEqual({ status: 'sent', delivery: 'login_link_sent' });
+    await expect(
+      run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: false }),
+    ).resolves.toEqual({ status: 'sent', delivery: 'login_link_failed' });
+    await expect(
+      run({ existing: null, delivered: true, config: { allow_registration: false } }),
+    ).resolves.toEqual({ status: 'sent', delivery: 'blocked' });
   });
 
   it('is a no-op when the database is disabled', async () => {
@@ -401,6 +413,73 @@ describe('requestRegistrationInstructions', () => {
     expect(createToken).not.toHaveBeenCalled();
     expect(sendAccountExistsEmail).not.toHaveBeenCalled();
     expect(sendVerifyEmailEmail).not.toHaveBeenCalled();
+    expect(sendVerifyEmailSetPasswordEmail).not.toHaveBeenCalled();
+  });
+
+  it('allows only an exact bootstrap email to register on the Admin domain', async () => {
+    const findUnique = vi.fn<PrismaStub['user']['findUnique']>().mockResolvedValue(null);
+    const createToken = vi
+      .fn<PrismaStub['verificationToken']['create']>()
+      .mockResolvedValue({ id: 't-admin' });
+    const prisma: PrismaStub = {
+      user: { findUnique },
+      verificationToken: { create: createToken },
+    };
+    const sendVerifyEmailSetPasswordEmail = vi.fn<
+      (params: { to: string; link: string }) => Promise<void>
+    >(async () => undefined);
+    const env = testEnv({
+      ADMIN_AUTH_DOMAIN: 'admin.example.com',
+      ADMIN_BOOTSTRAP_EMAILS: 'jeromej@cadeom.com',
+      ADMIN_REGISTRATION_ENABLED: true,
+    });
+    const config = baseConfig({
+      domain: 'admin.example.com',
+      allowed_registration_domains: ['cadeom.com'],
+    });
+
+    const allowed = await requestRegistrationInstructions(
+      {
+        email: 'JeromeJ@cadeom.com',
+        config,
+        configUrl: 'https://admin.example.com/internal/admin/config',
+      },
+      {
+        env,
+        prisma,
+        sharedSecret: 'pepper',
+        generateEmailToken: () => 'admin-token',
+        hashEmailToken: () => 'admin-hash',
+        sendVerifyEmailSetPasswordEmail,
+      },
+    );
+
+    expect(allowed).toEqual({ status: 'sent', delivery: 'verification_sent' });
+    expect(createToken).toHaveBeenCalledTimes(1);
+    expect(sendVerifyEmailSetPasswordEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'jeromej@cadeom.com' }),
+    );
+
+    createToken.mockClear();
+    sendVerifyEmailSetPasswordEmail.mockClear();
+
+    const blocked = await requestRegistrationInstructions(
+      {
+        email: 'another@cadeom.com',
+        config,
+        configUrl: 'https://admin.example.com/internal/admin/config',
+      },
+      {
+        env,
+        prisma,
+        sharedSecret: 'pepper',
+        consumeAccountFlowTimingBudget: async () => undefined,
+        sendVerifyEmailSetPasswordEmail,
+      },
+    );
+
+    expect(blocked).toEqual({ status: 'sent', delivery: 'blocked' });
+    expect(createToken).not.toHaveBeenCalled();
     expect(sendVerifyEmailSetPasswordEmail).not.toHaveBeenCalled();
   });
 

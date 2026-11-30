@@ -3,11 +3,11 @@
 The `cadeom/UnlikeOtherAuthenticator` fork deploys three isolated provider instances through
 `.github/workflows/deploy-cadeom.yml`:
 
-| GitHub environment | Provider origin | Host stack | Consuming product linkage |
-| --- | --- | --- | --- |
-| `dev` | `https://dev-auth.cadeom.com` | `uoa-dev` | cadeom dev only |
-| `staging` | `https://staging-auth.cadeom.com` | `uoa-staging` | Not linked |
-| `production` | `https://auth.cadeom.com` | `uoa-production` | Not linked |
+| GitHub environment | Provider origin                   | Host stack       | Consuming product linkage |
+| ------------------ | --------------------------------- | ---------------- | ------------------------- |
+| `dev`              | `https://dev-auth.cadeom.com`     | `uoa-dev`        | cadeom dev only           |
+| `staging`          | `https://staging-auth.cadeom.com` | `uoa-staging`    | Not linked                |
+| `production`       | `https://auth.cadeom.com`         | `uoa-production` | Not linked                |
 
 The upstream `.github/workflows/deploy-main.yml` is guarded so it can run only in
 `UnlikeOtherAI/UnlikeOtherAuthenticator`; the cadeom fork cannot target the upstream Google Cloud
@@ -29,8 +29,15 @@ It also holds the runtime inputs under their application names:
 - `POSTGRES_ROOT_PASSWORD`
 - `UOA_APP_DB_PASSWORD`
 - `UOA_ADMIN_DB_PASSWORD`
-- `GOOGLE_CLIENT_ID`
-- `GOOGLE_CLIENT_SECRET`
+- `EMAIL_PROVIDER`
+- `EMAIL_FROM`
+- `EMAIL_REPLY_TO`
+- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`
+- or SendGrid: `SENDGRID_API_KEY`
+
+The non-secret environment variable `ADMIN_REGISTRATION_ENABLED` defaults to `false`. An operator
+sets it to `true` only while the allowlisted initial administrator completes verified email/password
+registration, then returns it to `false` and redeploys.
 
 The private key belongs only to that environment's forced-command deploy account. It is not a
 personal operator key and cannot obtain an interactive shell.
@@ -42,7 +49,10 @@ JWKS and signed, registration-disabled Admin config from the private config-sign
 the runtime environment only inside the live SSH stream, and installs it as
 `/srv/uoa-<environment>/deploy/server/.env`, owned by root with mode `0600`. It is never uploaded as
 an Actions artifact or printed. Generate independent secrets and signing keys for every
-environment. `ADMIN_BOOTSTRAP_EMAILS` is pinned to `jeromej@cadeom.com` before the first admin login.
+environment. The signed Admin config enables only `email_password`; Google is disabled.
+`ADMIN_BOOTSTRAP_EMAILS` is pinned to `jeromej@cadeom.com` before the first admin login. While the
+registration gate is open, the API additionally enforces that exact email allowlist; another
+`cadeom.com` address cannot create an Admin identity.
 
 The environment file must never be committed. The deployment receiver refuses to start without it.
 

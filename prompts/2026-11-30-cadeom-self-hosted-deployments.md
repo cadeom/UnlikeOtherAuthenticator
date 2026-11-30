@@ -4,6 +4,8 @@
 > make `jeromej@cadeom.com` the initial superadmin, and make the deployments run through GitHub
 > Actions like cadeom. Keep secret values in secret storage.
 
+> Disable Google login for now. Use username and password login only.
+
 Provider origins:
 
 - `https://dev-auth.cadeom.com`

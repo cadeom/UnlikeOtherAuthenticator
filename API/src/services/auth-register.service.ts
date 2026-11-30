@@ -6,7 +6,7 @@ import argon2 from 'argon2';
 import type { ClientConfig } from './config.service.js';
 
 import { EMAIL_TOKEN_TTL_MS } from '../config/constants.js';
-import { getEnv, requireEnv } from '../config/env.js';
+import { getAdminAuthDomain, getAdminBootstrapEmails, getEnv, requireEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import { extractEmailTheme } from './email-theme.service.js';
@@ -18,6 +18,7 @@ import {
   sendRegistrationVerificationEmail,
 } from './email.service.js';
 import { extractEmailDomain } from '../utils/email-domain.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { generateEmailToken, hashEmailToken } from '../utils/verification-token.js';
 import { isPrincipalBannedForRegistration } from './ban-policy.service.js';
 
@@ -123,9 +124,17 @@ function buildRegistrationEmailLandingLink(params: {
 function isNewUserEmailRegistrationAllowed(params: {
   email: string;
   config: ClientConfig;
+  env: ReturnType<typeof getEnv>;
 }): boolean {
   if (params.config.allow_registration === false) {
     return false;
+  }
+
+  if (normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain(params.env))) {
+    return (
+      Boolean(params.env.ADMIN_REGISTRATION_ENABLED) &&
+      getAdminBootstrapEmails(params.env).includes(params.email.trim().toLowerCase())
+    );
   }
 
   const domains = params.config.allowed_registration_domains;
@@ -201,6 +210,7 @@ export async function requestRegistrationInstructions(
     !isNewUserEmailRegistrationAllowed({
       email,
       config: params.config,
+      env,
     })
   ) {
     // Don't leak "registration blocked" vs "registration in progress" via timing.
@@ -208,14 +218,17 @@ export async function requestRegistrationInstructions(
     return { status: 'sent', delivery: 'blocked' };
   }
 
-  const token = params.browserRegistration?.completionToken ?? (deps?.generateEmailToken ? deps.generateEmailToken() : generateEmailToken());
+  const token =
+    params.browserRegistration?.completionToken ??
+    (deps?.generateEmailToken ? deps.generateEmailToken() : generateEmailToken());
   const sharedSecret = deps?.sharedSecret ?? requireEnv('SHARED_SECRET').SHARED_SECRET;
   const tokenHash = deps?.hashEmailToken
     ? deps.hashEmailToken(token, sharedSecret)
     : hashEmailToken(token, sharedSecret);
 
   const now = deps?.now ? deps.now() : new Date();
-  const expiresAt = params.browserRegistration?.expiresAt ?? new Date(now.getTime() + EMAIL_TOKEN_TTL_MS);
+  const expiresAt =
+    params.browserRegistration?.expiresAt ?? new Date(now.getTime() + EMAIL_TOKEN_TTL_MS);
 
   const type = existing
     ? 'LOGIN_LINK'
@@ -244,11 +257,21 @@ export async function requestRegistrationInstructions(
 
   if (params.browserRegistration) {
     const delivered = await sendRegistrationVerificationEmail({
-      to: email, link: params.browserRegistration.link, code: params.browserRegistration.code, theme,
+      to: email,
+      link: params.browserRegistration.link,
+      code: params.browserRegistration.code,
+      theme,
     });
-    return { status: 'sent', delivery: existing
-      ? (delivered === false ? 'login_link_failed' : 'login_link_sent')
-      : (delivered === false ? 'verification_failed' : 'verification_sent') };
+    return {
+      status: 'sent',
+      delivery: existing
+        ? delivered === false
+          ? 'login_link_failed'
+          : 'login_link_sent'
+        : delivered === false
+          ? 'verification_failed'
+          : 'verification_sent',
+    };
   }
 
   if (existing) {
@@ -267,7 +290,10 @@ export async function requestRegistrationInstructions(
       link,
       theme,
     });
-    return { status: 'sent', delivery: delivered === false ? 'login_link_failed' : 'login_link_sent' };
+    return {
+      status: 'sent',
+      delivery: delivered === false ? 'login_link_failed' : 'login_link_sent',
+    };
   }
 
   const link = buildRegistrationEmailLandingLink({
@@ -285,5 +311,8 @@ export async function requestRegistrationInstructions(
       ? (deps?.sendVerifyEmailEmail ?? sendVerifyEmailEmail)
       : (deps?.sendVerifyEmailSetPasswordEmail ?? sendVerifyEmailSetPasswordEmail);
   const delivered = await send({ to: email, link, theme });
-  return { status: 'sent', delivery: delivered === false ? 'verification_failed' : 'verification_sent' };
+  return {
+    status: 'sent',
+    delivery: delivered === false ? 'verification_failed' : 'verification_sent',
+  };
 }

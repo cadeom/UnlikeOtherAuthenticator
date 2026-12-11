@@ -27,7 +27,7 @@ if [[ -t 0 ]]; then
   exit 1
 fi
 
-for command in cmp docker flock git gzip rsync sha256sum tar; do
+for command in cmp docker flock git gzip head rsync sha256sum stat tar; do
   command -v "$command" >/dev/null 2>&1 || { echo "$command is required." >&2; exit 1; }
 done
 
@@ -43,6 +43,9 @@ require_trusted_file() {
   fi
 }
 
+require_trusted_file /usr/local/lib/uoa-release-archive.sh
+# shellcheck source=deploy/server/release-archive.sh
+source /usr/local/lib/uoa-release-archive.sh
 require_trusted_file "$trusted_compose"
 require_trusted_file "$trusted_dir/postgres/00-create-runtime-roles.sh"
 require_trusted_file "$caddy_snippet"
@@ -66,16 +69,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cat > "$deploy_bundle"
+max_deploy_bundle_bytes=$((100 * 1024 * 1024))
+head -c "$((max_deploy_bundle_bytes + 1))" > "$deploy_bundle"
+if [[ "$(stat -c %s "$deploy_bundle")" -gt "$max_deploy_bundle_bytes" ]]; then
+  echo "Deployment bundle exceeds the 100 MiB limit." >&2
+  exit 1
+fi
 gzip -t "$deploy_bundle"
 if ! tar -tzf "$deploy_bundle" | awk '
   /^\// || $0 == ".." || /^\.\.\// || /\/\.\.(\/|$)/ { exit 1 }
-  $0 != "uoa-release.tar.gz" && $0 != "uoa-runtime.env" { exit 1 }
+  $0 != "uoa-release.tar.gz" && $0 != "uoa-release-commit" && $0 != "uoa-runtime.env" { exit 1 }
 '; then
   echo "Deployment bundle contains an unsafe or unexpected path." >&2
   exit 1
 fi
-if [[ "$(tar -tzf "$deploy_bundle" | wc -l | tr -d ' ')" != "2" ]]; then
+if [[ "$(tar -tzf "$deploy_bundle" | wc -l | tr -d ' ')" != "3" ]]; then
   echo "Deployment bundle must contain exactly the release and runtime environment." >&2
   exit 1
 fi
@@ -85,8 +93,9 @@ if tar -tvzf "$deploy_bundle" | awk '/^[lh]/ { found=1 } END { exit found ? 0 : 
 fi
 tar -xzf "$deploy_bundle" -C "$bundle_tmp"
 release_archive="$bundle_tmp/uoa-release.tar.gz"
+release_commit="$bundle_tmp/uoa-release-commit"
 runtime_env="$bundle_tmp/uoa-runtime.env"
-if [[ ! -f "$release_archive" || -L "$release_archive" || ! -f "$runtime_env" || -L "$runtime_env" ]]; then
+if [[ ! -f "$release_archive" || -L "$release_archive" || ! -f "$release_commit" || -L "$release_commit" || ! -f "$runtime_env" || -L "$runtime_env" ]]; then
   echo "Deployment bundle entries must be regular files." >&2
   exit 1
 fi
@@ -95,22 +104,9 @@ if [[ "$(stat -c %a "$runtime_env")" != "600" ]]; then
   exit 1
 fi
 
-gzip -t "$release_archive"
 release_archive_sha256="$(sha256sum "$release_archive" | awk '{print $1}')"
 release_sha="$(gzip -dc "$release_archive" | git get-tar-commit-id || true)"
-if [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Release archive has no valid Git commit identity." >&2
-  exit 1
-fi
-if ! tar -tzf "$release_archive" | awk '/^\// || $0 == ".." || /^\.\.\// || /\/\.\.(\/|$)/ || $0 == ".git" || /^\.git\// { exit 1 }'; then
-  echo "Release archive contains an unsafe path." >&2
-  exit 1
-fi
-if tar -tvzf "$release_archive" | awk '/^[lh]/ { found=1 } END { exit found ? 0 : 1 }'; then
-  echo "Release archive contains a symbolic or hard link." >&2
-  exit 1
-fi
-tar -xzf "$release_archive" -C "$release_tmp"
+verify_release_archive "$release_archive" "$release_commit" "$release_tmp"
 for required in Dockerfile package.json pnpm-lock.yaml docker/start-production.sh; do
   [[ -f "$release_tmp/$required" && ! -L "$release_tmp/$required" ]] || {
     echo "Release is missing $required." >&2

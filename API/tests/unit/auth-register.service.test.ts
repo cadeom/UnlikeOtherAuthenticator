@@ -23,6 +23,9 @@ type PrismaStub = {
   verificationToken: {
     create: (args: PrismaVerificationTokenCreateArgs) => Promise<{ id: string }>;
   };
+  domainRole?: {
+    findFirst: () => Promise<null>;
+  };
 };
 
 function testEnv(overrides?: Partial<Env>): Env {
@@ -424,6 +427,7 @@ describe('requestRegistrationInstructions', () => {
     const prisma: PrismaStub = {
       user: { findUnique },
       verificationToken: { create: createToken },
+      domainRole: { findFirst: async () => null },
     };
     const sendVerifyEmailSetPasswordEmail = vi.fn<
       (params: { to: string; link: string }) => Promise<void>

@@ -1,3 +1,4 @@
+import { parseEnv } from '../../src/config/env.js';
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises';
@@ -80,6 +81,26 @@ async function verifyArchive(archive: string, commit: string, destination: strin
 }
 
 describe('cadeom runtime environment rendering', () => {
+  it.each(['disabled', 'smtp', 'sendgrid'])('boots with %s and no unused mail settings', async (provider) => {
+    const directory = await temporaryDirectory();
+    const output = join(directory, 'runtime.env');
+    const env = runtimeEnv({
+      EMAIL_PROVIDER: provider, EMAIL_FROM: 'mail@example.com', EMAIL_REPLY_TO: '',
+      SMTP_HOST: 'mail.example.com', SMTP_PORT: '587', SMTP_SECURE: 'false',
+      SMTP_USER: 'user', SMTP_PASSWORD: 'synthetic', SENDGRID_API_KEY: 'synthetic',
+    });
+    await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', output, join(directory, 'db.env')], { env });
+    const rendered = await readFile(output, 'utf8');
+    const values = Object.fromEntries(rendered.trim().split('\n').map((line) => {
+      const index = line.indexOf('=');
+      return [line.slice(0, index), JSON.parse(line.slice(index + 1))];
+    }));
+    expect(parseEnv({ ...values, NODE_ENV: 'production' }).EMAIL_PROVIDER).toBe(provider);
+    expect('SMTP_PASSWORD' in values).toBe(provider === 'smtp');
+    expect('SENDGRID_API_KEY' in values).toBe(provider === 'sendgrid');
+    expect('EMAIL_REPLY_TO' in values).toBe(false);
+  });
+
   it('quotes secrets and URL-encodes database passwords', async () => {
     const directory = await temporaryDirectory();
     const output = join(directory, 'runtime.env');

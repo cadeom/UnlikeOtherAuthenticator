@@ -156,15 +156,20 @@ const env = new Map([
   ['DATABASE_URL', `postgresql://uoa_app_login:${encodeUrlCredential(process.env.UOA_APP_DB_PASSWORD)}@postgres:5432/uoa?connection_limit=3`],
   ['DATABASE_ADMIN_URL', `postgresql://uoa_admin_login:${encodeUrlCredential(process.env.UOA_ADMIN_DB_PASSWORD)}@postgres:5432/uoa?connection_limit=2`],
   ['EMAIL_PROVIDER', emailProvider],
-  ['EMAIL_FROM', process.env.EMAIL_FROM || ''],
-  ['EMAIL_REPLY_TO', process.env.EMAIL_REPLY_TO || ''],
-  ['SMTP_HOST', process.env.SMTP_HOST || ''],
-  ['SMTP_PORT', process.env.SMTP_PORT || ''],
-  ['SMTP_SECURE', process.env.SMTP_SECURE || ''],
-  ['SMTP_USER', process.env.SMTP_USER || ''],
-  ['SMTP_PASSWORD', process.env.SMTP_PASSWORD || ''],
-  ['SENDGRID_API_KEY', process.env.SENDGRID_API_KEY || ''],
 ]);
+
+// Optional provider fields are validated when present. Empty strings would
+// prevent startup, including when mail delivery is disabled.
+if (emailProvider !== 'disabled') {
+  env.set('EMAIL_FROM', process.env.EMAIL_FROM);
+  if (process.env.EMAIL_REPLY_TO) env.set('EMAIL_REPLY_TO', process.env.EMAIL_REPLY_TO);
+}
+if (emailProvider === 'smtp') {
+  for (const name of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASSWORD']) {
+    env.set(name, process.env[name]);
+  }
+}
+if (emailProvider === 'sendgrid') env.set('SENDGRID_API_KEY', process.env.SENDGRID_API_KEY);
 
 const dbEnv = new Map([
   ['POSTGRES_PASSWORD', process.env.POSTGRES_ROOT_PASSWORD],

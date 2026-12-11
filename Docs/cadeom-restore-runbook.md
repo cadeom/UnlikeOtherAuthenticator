@@ -22,7 +22,10 @@ settings. A complete restore must include every schema and row, including:
 - billing services, immutable tariffs and assignments, app-key digests, subscriptions, credits,
   invoices, payment evidence, usage/funding state, feature flags, and commercial audit records;
 - transactional outboxes and operational schedules, including directory webhooks, enterprise
-  revocation, product deletion, and retention/reconciliation state; and
+  revocation, product deletion, and retention/reconciliation state;
+- database functions, triggers, and constraints used for tenant isolation and authorization,
+  including `product_erasure_admission`, lifecycle/entity-deletion guards, billing evidence guards,
+  machine-authority fences, and their exact definitions; and
 - `_prisma_migrations`, including successful and failed migration history and migration checksums.
 
 The database does not contain the plaintext config-signing private JWK, GitHub environment secrets,
@@ -88,7 +91,9 @@ instance:
 
 1. `/health` succeeds and migration history is complete, with no unfinished migration.
 2. RLS remains enabled and forced where expected; `uoa_app_login` cannot bypass it or read denied
-   control-plane tables. Runtime and Admin database principals are distinct.
+   control-plane tables. Runtime and Admin database principals are distinct. Restored functions and
+   triggers, including `product_erasure_admission` and lifecycle/machine-authority fences, exist with
+   their original definitions and execute successfully; do not accept a rows-only schema check.
 3. User counts, organisation/team counts, current memberships, domain-role rows, native apps, and
    active ClientDomain registrations match the backup record.
 4. An allowlisted test operator completes current Admin MFA; no bootstrap registration window is

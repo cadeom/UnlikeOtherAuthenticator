@@ -15,6 +15,12 @@ function normalizeAccessTokenTtl(input: unknown): unknown {
   return input.trim();
 }
 
+function isAdminBootstrapEmailList(value: string | undefined): boolean {
+  if (value === undefined) return true;
+  const entries = value.split(',').map((entry) => entry.trim());
+  return entries.length > 0 && entries.every((entry) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry));
+}
+
 function isValidAccessTokenTtl(value: string): boolean {
   // Brief 22.10 + task 1ac35cf5: access tokens must be short-lived (configurable, e.g. 15–60 minutes).
   // Enforce minutes-only format to avoid accidental long-lived tokens via "h/d" units.
@@ -56,7 +62,9 @@ const EnvSchema = z
     // SUPERUSER on ADMIN_AUTH_DOMAIN. When unset/empty, the first successful
     // admin-domain login wins SUPERUSER (brief 22.5). When set, only a listed email
     // can bootstrap; all other first logins are blocked.
-    ADMIN_BOOTSTRAP_EMAILS: z.string().min(1).optional(),
+    ADMIN_BOOTSTRAP_EMAILS: z.string().min(1).optional().refine(isAdminBootstrapEmailList, {
+      message: 'ADMIN_BOOTSTRAP_EMAILS must contain valid comma-separated email addresses',
+    }),
     // Exact method accepted by the first-party Admin config. Defaults to the
     // historical Google contract when unset; cadeom deployments pin email/password.
     ADMIN_AUTH_METHOD: z.enum(['google', 'email_password']).optional(),

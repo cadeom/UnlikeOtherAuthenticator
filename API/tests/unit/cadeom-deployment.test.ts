@@ -83,9 +83,11 @@ describe('cadeom runtime environment rendering', () => {
   it('quotes secrets and URL-encodes database passwords', async () => {
     const directory = await temporaryDirectory();
     const output = join(directory, 'runtime.env');
+    const dbOutput = join(directory, 'db.env');
     const env = runtimeEnv();
-    await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', output], { env });
+    await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', output, dbOutput], { env });
     const rendered = await readFile(output, 'utf8');
+    const dbRendered = await readFile(dbOutput, 'utf8');
     const appPassword = env.UOA_APP_DB_PASSWORD!;
     const adminPassword = env.UOA_ADMIN_DB_PASSWORD!;
 
@@ -94,12 +96,16 @@ describe('cadeom runtime environment rendering', () => {
     expect(rendered).toContain(`DATABASE_ADMIN_URL=${dotenvQuote(`postgresql://uoa_admin_login:${encodeURIComponent(adminPassword).replaceAll("'", '%27')}@postgres:5432/uoa?connection_limit=2`)}`);
     expect(rendered).toContain('TRUST_PROXY="loopback,linklocal"');
     expect(rendered).not.toContain('CONFIG_SIGNING_PRIVATE_JWK=');
+    expect(dbRendered).toContain(`POSTGRES_PASSWORD=${dotenvQuote(env.POSTGRES_ROOT_PASSWORD!)}`);
+    expect(dbRendered).not.toContain('SHARED_SECRET');
+    expect(dbRendered).not.toContain('ADMIN_ACCESS_TOKEN_SECRET');
+    expect(dbRendered).not.toContain('SMTP_PASSWORD');
   });
 
   it('rejects dollar-bearing secrets instead of letting Compose alter them', async () => {
     const directory = await temporaryDirectory();
     const output = join(directory, 'runtime.env');
-    const failure = await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', output], {
+    const failure = await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', output, join(directory, 'db.env')], {
       env: runtimeEnv({ SHARED_SECRET: 'synthetic-$secret-with-at-least-32-characters' }),
     }).catch((error: unknown) => error as { stderr: string });
 
@@ -111,7 +117,7 @@ describe('cadeom runtime environment rendering', () => {
     const directory = await temporaryDirectory();
     const output = join(directory, 'runtime.env');
     const fragment = 'synthetic-private-key-fragment-that-must-not-leak';
-    const failure = await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', output], {
+    const failure = await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', output, join(directory, 'db.env')], {
       env: runtimeEnv({ CONFIG_SIGNING_PRIVATE_JWK: `{"kty":"RSA","d":"${fragment}` }),
     }).catch((error: unknown) => error as { stderr: string });
 
@@ -157,9 +163,9 @@ describe('cadeom release archive verification', () => {
     });
 
     const second = await makeCommitArchive();
-    await writeFile(join(second.directory, 'repo', 'large-file'), 'x'.repeat(64));
+    await writeFile(join(second.directory, 'repo', 'large-file'), 'x'.repeat(2048));
     await appendArchiveMembers(second.archive, join(second.directory, 'repo'), ['large-file']);
-    await expect(verifyArchive(second.archive, second.commit, second.destination, 16)).rejects.toMatchObject({
+    await expect(verifyArchive(second.archive, second.commit, second.destination, 1000)).rejects.toMatchObject({
       stderr: expect.stringContaining('excessive content'),
     });
   });
@@ -171,7 +177,9 @@ describe('cadeom forced-command installer', () => {
     await expect(execute('bash', ['-n', installer])).resolves.toBeDefined();
     expect(script.indexOf('mapfile -t public_key_lines')).toBeLessThan(script.indexOf('install -d -o root -g root -m 755 /etc/uoa'));
     expect(script).toContain('The public key file must contain exactly one Ed25519 key.');
-    expect(script).toContain('chown root:root "/home/$deploy_user/.ssh/authorized_keys"');
-    expect(script).toContain('install -d -o root -g root -m 700 "/home/$deploy_user/.ssh"');
+    expect(script).toContain('chown "root:$deploy_user" "/home/$deploy_user/.ssh/authorized_keys"');
+    expect(script).toContain('chmod 640 "/home/$deploy_user/.ssh/authorized_keys"');
+    expect(script).toContain('install -d -o root -g "$deploy_user" -m 750 "/home/$deploy_user/.ssh"');
+    expect(script).toContain('printf \'%s\\n\' "${public_key_lines[0]}"');
   });
 });

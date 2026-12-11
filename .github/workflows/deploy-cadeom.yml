@@ -110,9 +110,9 @@ jobs:
             *) exit 2 ;;
           esac
 
-          node deploy/server/render-runtime-env.mjs "$public_origin" "$RUNNER_TEMP/uoa-runtime.env"
+          node deploy/server/render-runtime-env.mjs "$public_origin" "$RUNNER_TEMP/uoa-runtime.env" "$RUNNER_TEMP/uoa-db.env"
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/uoa-deploy-bundle.tar.gz" \
-            uoa-release.tar.gz uoa-release-commit uoa-runtime.env
+            uoa-release.tar.gz uoa-release-commit uoa-runtime.env uoa-db.env
 
           ssh -i "$RUNNER_TEMP/uoa-deploy-key" \
             -o BatchMode=yes \

@@ -79,8 +79,8 @@ root-owned Compose/Caddy/PostgreSQL bootstrap files, and no general remote shell
 
 ## Release and rollback
 
-The workflow sends a three-file deployment bundle containing the `git archive`, its raw Git commit
-object, and the mode-`0600` runtime environment. The receiver caps bundle/content sizes and rejects
+The workflow sends a four-file deployment bundle containing the `git archive`, its raw Git commit
+object, the mode-`0600` API environment, and a separate mode-`0600` DB-only environment. The receiver caps bundle/content sizes and rejects
 unexpected paths, links, devices, FIFOs, sockets, setuid/setgid members, and duplicate entries. It
 verifies the commit object SHA and the extracted tree hash before syncing source, builds an image
 labelled with that 40-character SHA, starts the isolated database, runs migrations

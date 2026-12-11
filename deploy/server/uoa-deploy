@@ -10,6 +10,7 @@ environment=$1
 stack="uoa-$environment"
 repo="/srv/$stack"
 env_file="$repo/deploy/server/.env"
+db_env_file="$repo/deploy/server/db.env"
 trusted_dir=/etc/uoa/deploy
 trusted_compose="$trusted_dir/docker-compose.yml"
 caddy_snippet="$trusted_dir/caddy/$environment.caddy"
@@ -56,6 +57,7 @@ bundle_tmp="$(mktemp -d "/srv/$stack-bundle.XXXXXX")"
 release_archive=""
 release_tmp="$(mktemp -d "/srv/$stack-release.XXXXXX")"
 env_backup=""
+db_env_backup=""
 caddy_tmp=""
 caddy_backup=""
 
@@ -64,6 +66,7 @@ cleanup() {
   rm -rf "$bundle_tmp"
   rm -rf "$release_tmp"
   [[ -z "$env_backup" ]] || rm -f "$env_backup"
+  [[ -z "$db_env_backup" ]] || rm -f "$db_env_backup"
   [[ -z "$caddy_tmp" ]] || rm -f "$caddy_tmp"
   [[ -z "$caddy_backup" ]] || rm -f "$caddy_backup"
 }
@@ -78,29 +81,28 @@ fi
 gzip -t "$deploy_bundle"
 if ! tar -tzf "$deploy_bundle" | awk '
   /^\// || $0 == ".." || /^\.\.\// || /\/\.\.(\/|$)/ { exit 1 }
-  $0 != "uoa-release.tar.gz" && $0 != "uoa-release-commit" && $0 != "uoa-runtime.env" { exit 1 }
+  $0 != "uoa-release.tar.gz" && $0 != "uoa-release-commit" && $0 != "uoa-runtime.env" && $0 != "uoa-db.env" { exit 1 }
 '; then
   echo "Deployment bundle contains an unsafe or unexpected path." >&2
   exit 1
 fi
-if [[ "$(tar -tzf "$deploy_bundle" | wc -l | tr -d ' ')" != "3" ]]; then
+if [[ "$(tar -tzf "$deploy_bundle" | wc -l | tr -d ' ')" != "4" ]]; then
   echo "Deployment bundle must contain exactly the release and runtime environment." >&2
   exit 1
 fi
-if tar -tvzf "$deploy_bundle" | awk '/^[lh]/ { found=1 } END { exit found ? 0 : 1 }'; then
-  echo "Deployment bundle contains a symbolic or hard link." >&2
-  exit 1
-fi
-tar -xzf "$deploy_bundle" -C "$bundle_tmp"
+max_uncompressed_bundle_bytes=$((512 * 1024 * 1024))
+assert_safe_archive_members "$deploy_bundle" "$max_uncompressed_bundle_bytes"
+tar --no-same-owner --no-same-permissions -xzf "$deploy_bundle" -C "$bundle_tmp"
 release_archive="$bundle_tmp/uoa-release.tar.gz"
 release_commit="$bundle_tmp/uoa-release-commit"
 runtime_env="$bundle_tmp/uoa-runtime.env"
-if [[ ! -f "$release_archive" || -L "$release_archive" || ! -f "$release_commit" || -L "$release_commit" || ! -f "$runtime_env" || -L "$runtime_env" ]]; then
+db_env="$bundle_tmp/uoa-db.env"
+if [[ ! -f "$release_archive" || -L "$release_archive" || ! -f "$release_commit" || -L "$release_commit" || ! -f "$runtime_env" || -L "$runtime_env" || ! -f "$db_env" || -L "$db_env" ]]; then
   echo "Deployment bundle entries must be regular files." >&2
   exit 1
 fi
-if [[ "$(stat -c %a "$runtime_env")" != "600" ]]; then
-  echo "Runtime environment must have mode 0600 before transport." >&2
+if [[ "$(stat -c %a "$runtime_env")" != "600" || "$(stat -c %a "$db_env")" != "600" ]]; then
+  echo "Runtime environments must have mode 0600 before transport." >&2
   exit 1
 fi
 
@@ -122,13 +124,19 @@ mkdir -p "$repo/deploy/server"
 rsync -a --delete \
   --exclude '/.git' \
   --exclude '/deploy/server/.env' \
+  --exclude '/deploy/server/db.env' \
   "$release_tmp/" "$repo/"
 
 if [[ -f "$env_file" && ! -L "$env_file" ]]; then
   env_backup="$(mktemp)"
   cp "$env_file" "$env_backup"
 fi
+if [[ -f "$db_env_file" && ! -L "$db_env_file" ]]; then
+  db_env_backup="$(mktemp)"
+  cp "$db_env_file" "$db_env_backup"
+fi
 install -o root -g root -m 600 "$runtime_env" "$env_file"
+install -o root -g root -m 600 "$db_env" "$db_env_file"
 
 export UOA_RELEASE_SHA="$release_sha"
 export UOA_STACK="$stack"
@@ -140,6 +148,9 @@ rollback_api() {
   if [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] && docker image inspect "$stack-api:$old_sha" >/dev/null 2>&1; then
     if [[ -n "$env_backup" ]]; then
       install -o root -g root -m 600 "$env_backup" "$env_file"
+    fi
+    if [[ -n "$db_env_backup" ]]; then
+      install -o root -g root -m 600 "$db_env_backup" "$db_env_file"
     fi
     export UOA_RELEASE_SHA="$old_sha"
     "${compose[@]}" up -d --no-deps --force-recreate api || true
@@ -209,6 +220,8 @@ caddy_tmp=""
 caddy_backup=""
 rm -f "$env_backup"
 env_backup=""
+rm -f "$db_env_backup"
+db_env_backup=""
 
 docker image ls --format '{{.Repository}}:{{.Tag}}' \
   | awk -F: -v repo="$stack-api" -v current="$release_sha" -v previous="$old_sha" \

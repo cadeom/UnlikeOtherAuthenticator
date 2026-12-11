@@ -3,9 +3,9 @@
 import { createPrivateKey, createSign } from 'node:crypto';
 import { chmod, writeFile } from 'node:fs/promises';
 
-const [publicOrigin, outputPath] = process.argv.slice(2);
-if (!publicOrigin || !outputPath) {
-  throw new Error('Usage: render-runtime-env.mjs PUBLIC_ORIGIN OUTPUT_PATH');
+const [publicOrigin, outputPath, dbOutputPath] = process.argv.slice(2);
+if (!publicOrigin || !outputPath || !dbOutputPath) {
+  throw new Error('Usage: render-runtime-env.mjs PUBLIC_ORIGIN API_ENV_OUTPUT_PATH DB_ENV_OUTPUT_PATH');
 }
 
 const origin = new URL(publicOrigin);
@@ -169,8 +169,14 @@ const env = new Map([
   ['SENDGRID_API_KEY', process.env.SENDGRID_API_KEY || ''],
 ]);
 
+const dbEnv = new Map([
+  ['POSTGRES_PASSWORD', process.env.POSTGRES_ROOT_PASSWORD],
+  ['UOA_APP_DB_PASSWORD', process.env.UOA_APP_DB_PASSWORD],
+  ['UOA_ADMIN_DB_PASSWORD', process.env.UOA_ADMIN_DB_PASSWORD],
+]);
+
 const unsafe = /[\r\n\0]/;
-for (const [name, value] of env) {
+for (const [name, value] of [...env, ...dbEnv]) {
   if (unsafe.test(value)) throw new Error(`${name} contains an unsafe control character`);
   if (value.includes('$')) throw new Error(`${name} contains '$'; regenerate it with URL-safe/base64 secret material`);
   if (value.length > MAX_ENV_VALUE_LENGTH) throw new Error(`${name} exceeds the maximum length`);
@@ -182,3 +188,8 @@ await writeFile(outputPath, [...env].map(([name, value]) => `${name}=${dotenvQuo
   mode: 0o600,
 });
 await chmod(outputPath, 0o600);
+await writeFile(dbOutputPath, [...dbEnv].map(([name, value]) => `${name}=${dotenvQuote(value)}`).join('\n') + '\n', {
+  encoding: 'utf8',
+  mode: 0o600,
+});
+await chmod(dbOutputPath, 0o600);

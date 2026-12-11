@@ -91,12 +91,16 @@ describe('cadeom runtime environment rendering', () => {
     const appPassword = env.UOA_APP_DB_PASSWORD!;
     const adminPassword = env.UOA_ADMIN_DB_PASSWORD!;
 
-    expect(rendered).toContain(`UOA_APP_DB_PASSWORD=${dotenvQuote(appPassword)}`);
     expect(rendered).toContain(`DATABASE_URL=${dotenvQuote(`postgresql://uoa_app_login:${encodeURIComponent(appPassword).replaceAll("'", '%27')}@postgres:5432/uoa?connection_limit=3`)}`);
     expect(rendered).toContain(`DATABASE_ADMIN_URL=${dotenvQuote(`postgresql://uoa_admin_login:${encodeURIComponent(adminPassword).replaceAll("'", '%27')}@postgres:5432/uoa?connection_limit=2`)}`);
     expect(rendered).toContain('TRUST_PROXY="loopback,linklocal"');
     expect(rendered).not.toContain('CONFIG_SIGNING_PRIVATE_JWK=');
+    expect(rendered).not.toContain('POSTGRES_ROOT_PASSWORD');
+    expect(rendered).not.toContain('UOA_APP_DB_PASSWORD');
+    expect(rendered).not.toContain('UOA_ADMIN_DB_PASSWORD');
     expect(dbRendered).toContain(`POSTGRES_PASSWORD=${dotenvQuote(env.POSTGRES_ROOT_PASSWORD!)}`);
+    expect(dbRendered).toContain(`UOA_APP_DB_PASSWORD=${dotenvQuote(env.UOA_APP_DB_PASSWORD!)}`);
+    expect(dbRendered).toContain(`UOA_ADMIN_DB_PASSWORD=${dotenvQuote(env.UOA_ADMIN_DB_PASSWORD!)}`);
     expect(dbRendered).not.toContain('SHARED_SECRET');
     expect(dbRendered).not.toContain('ADMIN_ACCESS_TOKEN_SECRET');
     expect(dbRendered).not.toContain('SMTP_PASSWORD');
